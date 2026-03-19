@@ -19,9 +19,23 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
+	"net/url"
 	"time"
+
+	"github.com/buildkite/buildkite-token-exchange-example/token"
 )
+
+const usageFmt = `Usage: %[1]s [flags] [api-path ...]
+
+Exchanges a JWT assertion for a Buildkite API token and makes API requests.
+The token is cached and reused across requests, refreshing before expiry.
+
+Example:
+%[1]s -client-id CLIENT_ID -private-key key.pem -org my-org -user-email dev@co.com \
+ /v2/organizations/my-org/pipelines /v2/organizations/my-org/builds
+
+Flags:
+`
 
 func main() {
 	var (
@@ -35,13 +49,7 @@ func main() {
 		apiBase        = flag.String("api", "https://api.buildkite.com", "Buildkite API base URL")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: %s [flags] [api-path ...]\n\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "Exchanges a JWT assertion for a Buildkite API token and makes API requests.\n")
-		fmt.Fprintf(os.Stderr, "The token is cached and reused across requests, refreshing before expiry.\n\n")
-		fmt.Fprintf(os.Stderr, "Example:\n")
-		fmt.Fprintf(os.Stderr, "  %s -client-id CLIENT_ID -private-key key.pem -org my-org -user-email dev@co.com \\\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "    /v2/organizations/my-org/pipelines /v2/organizations/my-org/builds\n\n")
-		fmt.Fprintf(os.Stderr, "Flags:\n")
+		fmt.Fprintf(os.Stderr, usageFmt, os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -51,7 +59,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	privKey, err := loadPrivateKey(*privateKeyFile)
+	privKey, err := token.LoadPrivateKey(*privateKeyFile)
 	if err != nil {
 		log.Fatalf("Loading private key: %v", err)
 	}
@@ -60,16 +68,17 @@ func main() {
 	// a Buildkite API token via RFC 8693. The cached wrapper ensures we
 	// only call the token endpoint when the token is expired or about to
 	// expire (within a 30-second grace window).
-	exchanger := &tokenExchanger{
-		clientID:      *clientID,
-		orgSlug:       *orgSlug,
-		userEmail:     *userEmail,
-		kid:           *kid,
-		scopes:        *scopes,
-		tokenEndpoint: *tokenEndpoint,
-		privateKey:    privKey,
+	exchanger := &token.Exchanger{
+		ClientID:   *clientID,
+		OrgSlug:    *orgSlug,
+		UserEmail:  *userEmail,
+		KID:        *kid,
+		Scopes:     *scopes,
+		Endpoint:   *tokenEndpoint,
+		PrivateKey: privKey,
+		HTTPClient: &http.Client{Timeout: 10 * time.Second},
 	}
-	tokenSource := newCachedTokenSource(exchanger)
+	tokenSource := token.NewCachedSource(exchanger)
 
 	// Verify we can obtain a token before making API calls.
 	log.Print("[oauth request] exchanging JWT assertion for access token")
@@ -77,15 +86,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("[oauth response] token exchange failed: %v", err)
 	}
-	log.Printf("[oauth response] obtained access token (expires in %s)", time.Until(tok.expiresAt).Round(time.Second))
+	log.Printf("[oauth response] obtained access token (expires in %s)", time.Until(tok.Expiry()).Round(time.Second))
 
 	// Wrap http.DefaultTransport so every outgoing request automatically
 	// gets a valid Bearer token injected.
 	client := &http.Client{
 		Timeout: 30 * time.Second,
-		Transport: &authTransport{
-			source: tokenSource,
-			base:   http.DefaultTransport,
+		Transport: &token.AuthTransport{
+			Source: tokenSource,
+			Base:   http.DefaultTransport,
 		},
 	}
 
@@ -99,8 +108,11 @@ func main() {
 	}
 
 	// Make multiple requests to demonstrate token reuse.
-	for i, path := range paths {
-		apiURL := strings.TrimRight(*apiBase, "/") + "/" + strings.TrimLeft(path, "/")
+	for i, p := range paths {
+		apiURL, err := url.JoinPath(*apiBase, p)
+		if err != nil {
+			log.Fatalf("[api request %d/%d] invalid URL: %v", i+1, len(paths), err)
+		}
 		log.Printf("[api request %d/%d] GET %s", i+1, len(paths), apiURL)
 
 		resp, err := client.Get(apiURL)
