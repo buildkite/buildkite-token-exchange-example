@@ -71,11 +71,11 @@ go run . -client-id CLIENT_ID -private-key ./private_key.pem -org my-org -user-e
 
 The client is structured around three components:
 
-- **`tokenExchanger`** — Signs a JWT assertion and exchanges it for a `bktx_` token via RFC 8693. This is the uncached token source that makes network calls.
+- **`token.Exchanger`** — Signs a JWT assertion and exchanges it for a `bktx_` token via RFC 8693. This is the uncached token source that makes network calls.
 
-- **`cachedTokenSource`** — Wraps `tokenExchanger` with a mutex-protected cache. Returns the cached token if it's still valid, otherwise fetches a new one. Tokens are refreshed 30 seconds before expiry to avoid using expired tokens.
+- **`token.CachedSource`** — Wraps `Exchanger` with a mutex-protected cache. Returns the cached token if it's still valid, otherwise fetches a new one. Tokens are refreshed 30 seconds before expiry to avoid using expired tokens.
 
-- **`authTransport`** — An `http.RoundTripper` that injects the Bearer token from the `cachedTokenSource` into every outgoing request. Plug it into any `http.Client`.
+- **`token.AuthTransport`** — An `http.RoundTripper` that injects the Bearer token from the `CachedSource` into every outgoing request. Plug it into any `http.Client`.
 
 This pattern mirrors Go's [`oauth2.TokenSource`](https://pkg.go.dev/golang.org/x/oauth2#TokenSource) and ensures:
 - A single token is reused across many API calls
