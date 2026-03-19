@@ -19,7 +19,7 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path"
+	"net/url"
 	"time"
 
 	"github.com/buildkite/buildkite-token-exchange-example/token"
@@ -109,7 +109,10 @@ func main() {
 
 	// Make multiple requests to demonstrate token reuse.
 	for i, p := range paths {
-		apiURL := path.Join(*apiBase, p)
+		apiURL, err := url.JoinPath(*apiBase, p)
+		if err != nil {
+			log.Fatalf("[api request %d/%d] invalid URL: %v", i+1, len(paths), err)
+		}
 		log.Printf("[api request %d/%d] GET %s", i+1, len(paths), apiURL)
 
 		resp, err := client.Get(apiURL)
