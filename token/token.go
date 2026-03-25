@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -144,11 +145,15 @@ type Exchanger struct {
 
 // Token performs the token exchange and returns a new token.
 func (e *Exchanger) Token() (*Token, error) {
+	log.Print("[JWT] Generating JWT token")
 	assertion, err := e.signAssertion()
 	if err != nil {
 		return nil, fmt.Errorf("signing assertion: %w", err)
 	}
+	log.Printf("[JWT] Generated: %s...", truncate(assertion, 32))
+	fmt.Print("\n\n")
 
+	log.Print("[Token Exchange] Exchanging JWT for Buildkite Access Token")
 	return e.exchange(assertion)
 }
 
@@ -208,6 +213,25 @@ func (e *Exchanger) exchange(assertion string) (*Token, error) {
 		params.Set("scope", e.Scopes)
 	}
 
+	log.Printf(`[Token Exchange] POST %s
+Request body:
+  grant_type:            %s
+  client_assertion_type: %s
+  client_assertion:      %s...
+  subject_token:         %s
+  subject_token_type:    %s
+  audience:              %s
+  scope:                 %s`,
+		e.Endpoint,
+		grantTypeTokenExchange,
+		clientAssertionTypeJWTBearer,
+		truncate(assertion, 32),
+		e.UserEmail,
+		subjectTokenTypeUserEmail,
+		e.OrgSlug,
+		e.Scopes,
+	)
+
 	resp, err := e.HTTPClient.Post(e.Endpoint, "application/x-www-form-urlencoded", strings.NewReader(params.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("token request: %w", err)
@@ -219,9 +243,26 @@ func (e *Exchanger) exchange(assertion string) (*Token, error) {
 		return nil, fmt.Errorf("reading token response: %w", err)
 	}
 
+	var headerLines string
+	for h, vals := range resp.Header {
+		if strings.HasPrefix(h, "Ratelimit-Tokenexchange") {
+			headerLines += fmt.Sprintf("\n  %s: %s", h, vals[0])
+		}
+	}
+	log.Printf("[Token Exchange] Response: %s", resp.Status)
+	if headerLines != "" {
+		log.Printf("[Token Exchange] Response headers:%s", headerLines)
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		var oauthErr tokenEndpointError
 		if json.Unmarshal(body, &oauthErr) == nil && oauthErr.Error != "" {
+			log.Printf(`[Token Exchange] Response body:
+  error:             %s
+  error_description: %s`,
+				oauthErr.Error,
+				oauthErr.Description,
+			)
 			return nil, fmt.Errorf("%s: %s (HTTP %d)", oauthErr.Error, oauthErr.Description, resp.StatusCode)
 		}
 		preview := string(body)
@@ -245,10 +286,32 @@ func (e *Exchanger) exchange(assertion string) (*Token, error) {
 		return nil, fmt.Errorf("token TTL %v is too short (must be greater than %v refresh grace)", expiresIn, refreshGrace)
 	}
 
+	log.Printf(`[Token Exchange] Response body:
+  access_token:      %s...
+  issued_token_type: %s
+  token_type:        %s
+  expires_in:        %d
+  scope:             %s`,
+		truncate(tok.AccessToken, 10),
+		tok.IssuedTokenType,
+		tok.TokenType,
+		tok.ExpiresIn,
+		tok.Scope,
+	)
+	fmt.Print("\n\n")
+
 	return &Token{
 		accessToken: tok.AccessToken,
 		expiresAt:   time.Now().Add(expiresIn),
 	}, nil
+}
+
+// truncate returns the first n characters of s, or s itself if shorter.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
 
 // LoadPrivateKey reads a PEM-encoded RSA or ECDSA private key from disk.

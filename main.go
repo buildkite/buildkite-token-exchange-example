@@ -18,8 +18,8 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/buildkite/buildkite-token-exchange-example/token"
@@ -80,13 +80,10 @@ func main() {
 	}
 	tokenSource := token.NewCachedSource(exchanger)
 
-	// Verify we can obtain a token before making API calls.
-	log.Print("[oauth request] exchanging JWT assertion for access token")
-	tok, err := tokenSource.Token()
-	if err != nil {
-		log.Fatalf("[oauth response] token exchange failed: %v", err)
+	// Pre-fetch the token so JWT/exchange logs appear before API call logs.
+	if _, err := tokenSource.Token(); err != nil {
+		os.Exit(1)
 	}
-	log.Printf("[oauth response] obtained access token (expires in %s)", time.Until(tok.Expiry()).Round(time.Second))
 
 	// Wrap http.DefaultTransport so every outgoing request automatically
 	// gets a valid Bearer token injected.
@@ -108,24 +105,25 @@ func main() {
 	}
 
 	// Make multiple requests to demonstrate token reuse.
-	for i, p := range paths {
+	for _, p := range paths {
 		apiURL, err := url.JoinPath(*apiBase, p)
 		if err != nil {
-			log.Fatalf("[api request %d/%d] invalid URL: %v", i+1, len(paths), err)
+			log.Fatalf("[Buildkite REST API] invalid URL: %v", err)
 		}
-		log.Printf("[api request %d/%d] GET %s", i+1, len(paths), apiURL)
+		log.Printf("[Buildkite REST API] GET %s", apiURL)
 
 		resp, err := client.Get(apiURL)
 		if err != nil {
-			log.Fatalf("[api request %d/%d] failed: %v", i+1, len(paths), err)
+			log.Fatalf("[Buildkite REST API] request failed: %v", err)
 		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			log.Fatalf("[api response %d/%d] reading body failed: %v", i+1, len(paths), err)
+			log.Fatalf("[Buildkite REST API] reading body failed: %v", err)
 		}
 
-		log.Printf("[api response %d/%d] %s (%s)", i+1, len(paths), resp.Status, summarizeBody(body))
+		log.Printf("[Buildkite REST API] Response: %s (%s)", resp.Status, summarizeBody(body))
+		fmt.Print("\n\n")
 
 		if resp.StatusCode >= 400 {
 			os.Exit(1)
