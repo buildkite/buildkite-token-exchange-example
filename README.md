@@ -95,6 +95,7 @@ The client signs a short-lived JWT with these claims:
 | `aud` | The token endpoint URL |
 | `iat` | Current timestamp |
 | `exp` | 5 minutes from now |
+| `jti` | A unique identifier for this JWT (prevents replay attacks) |
 
 Supported signing algorithms: **RS256** (RSA) and **ES256** (ECDSA P-256 only).
 

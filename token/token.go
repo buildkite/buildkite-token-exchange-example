@@ -4,7 +4,9 @@ package token
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/rsa"
+	"encoding/hex"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -153,6 +155,11 @@ func (e *Exchanger) Token() (*Token, error) {
 }
 
 func (e *Exchanger) signAssertion() (string, error) {
+	jti, err := newJTI()
+	if err != nil {
+		return "", fmt.Errorf("generating jti: %w", err)
+	}
+
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"iss": e.ClientID,
@@ -160,6 +167,7 @@ func (e *Exchanger) signAssertion() (string, error) {
 		"aud": e.Endpoint,
 		"iat": now.Unix(),
 		"exp": now.Add(5 * time.Minute).Unix(),
+		"jti": jti,
 	}
 
 	var method jwt.SigningMethod
@@ -249,6 +257,15 @@ func (e *Exchanger) exchange(assertion string) (*Token, error) {
 		accessToken: tok.AccessToken,
 		expiresAt:   time.Now().Add(expiresIn),
 	}, nil
+}
+
+// newJTI generates a random 128-bit hex string for use as a JWT ID (jti).
+func newJTI() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // LoadPrivateKey reads a PEM-encoded RSA or ECDSA private key from disk.
